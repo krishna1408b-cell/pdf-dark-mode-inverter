@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF Dark-Mode Inverter</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --border: #2e2e2e;
+      --text: #e4e4e7;
+      --muted: #a1a1aa;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      font-weight: 600;
+      font-size: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button, select, .file-btn {
+      background: #27272a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 0.875rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover, select:hover, .file-btn:hover {
+      background: #3f3f46;
+    }
+
+    .file-btn {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 500;
+    }
+
+    .file-btn:hover { background: var(--accent-hover); }
+
+    input[type="file"] { display: none; }
+
+    .slider-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .slider-group input[type="range"] {
+      width: 75px;
+      accent-color: var(--accent);
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+    }
+
+    #drop-zone {
+      width: 100%;
+      max-width: 600px;
+      margin-top: 8vh;
+      padding: 48px 24px;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      text-align: center;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    #drop-zone.dragover {
+      border-color: var(--accent);
+      background: #1e293b;
+    }
+
+    #drop-zone h2 { font-size: 1.25rem; margin-bottom: 8px; }
+    #drop-zone p { color: var(--muted); font-size: 0.9rem; margin-bottom: 20px; }
+
+    #viewer {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+    }
+
+    .page-wrapper {
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+      border-radius: 4px;
+      overflow: hidden;
+      background: #000;
+    }
+
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      transition: filter 0.15s ease;
+    }
+
+    #status {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>🌙 PDF Dark-Mode Inverter</span>
+      <span id="status"></span>
+    </div>
+
+    <div class="controls">
+      <label class="file-btn">
+        Open PDF
+        <input type="file" id="file-input" accept="application/pdf" />
+      </label>
+
+      <select id="theme-select" title="Color Theme">
+        <option value="charcoal" selected>Charcoal Dark (Smart)</option>
+        <option value="oled">OLED Pure Black</option>
+        <option value="sepia">Warm Night Sepia</option>
+        <option value="original">Original (Light)</option>
+      </select>
+
+      <div class="slider-group">
+        <label for="contrast">Contrast</label>
+        <input type="range" id="contrast" min="70" max="140" value="100" />
+      </div>
+
+      <button id="zoom-out" title="Zoom Out">−</button>
+      <span id="zoom-level" style="font-size:0.85rem;min-width:42px;text-align:center;">120%</span>
+      <button id="zoom-in" title="Zoom In">+</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="drop-zone">
+      <h2>Drop a PDF here to read in Dark Mode</h2>
+      <p>100% private &amp; offline in your browser. Preserves diagram colors using smart hue-rotation.</p>
+      <label class="file-btn">
+        Choose PDF File
+        <input type="file" id="drop-file-input" accept="application/pdf" />
+      </label>
+    </div>
+
+    <div id="viewer"></div>
+  </main>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const fileInput = document.getElementById("file-input");
+    const dropFileInput = document.getElementById("drop-file-input");
+    const dropZone = document.getElementById("drop-zone");
+    const viewer = document.getElementById("viewer");
+    const statusEl = document.getElementById("status");
+    const themeSelect = document.getElementById("theme-select");
+    const contrastSlider = document.getElementById("contrast");
+    const zoomInBtn = document.getElementById("zoom-in");
+    const zoomOutBtn = document.getElementById("zoom-out");
+    const zoomLevelEl = document.getElementById("zoom-level");
+
+    let pdfDoc = null;
+    let currentScale = 1.2;
+
+    function getFilterCSS() {
+      const theme = themeSelect.value;
+      const contrast = contrastSlider.value;
+      if (theme === "charcoal") {
+        return `invert(0.88) hue-rotate(180deg) contrast(${contrast}%)`;
+      } else if (theme === "oled") {
+        return `invert(1) hue-rotate(180deg) contrast(${contrast}%)`;
+      } else if (theme === "sepia") {
+        return `invert(0.88) hue-rotate(180deg) sepia(0.25) contrast(${contrast}%)`;
+      }
+      return `contrast(${contrast}%)`;
+    }
+
+    function applyFilterToAll() {
+      const filter = getFilterCSS();
+      document.querySelectorAll("#viewer canvas").forEach((c) => {
+        c.style.filter = filter;
+      });
+    }
+
+    async function renderAllPages() {
+      if (!pdfDoc) return;
+      viewer.innerHTML = "";
+      statusEl.textContent = `Rendering ${pdfDoc.numPages} page(s)...`;
+
+      for (let num = 1; num <= pdfDoc.numPages; num++) {
+        const page = await pdfDoc.getPage(num);
+        const viewport = page.getViewport({ scale: currentScale });
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "page-wrapper";
+
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        canvas.style.filter = getFilterCSS();
+
+        wrapper.appendChild(canvas);
+        viewer.appendChild(wrapper);
+
+        const ctx = canvas.getContext("2d");
+        await page.render({ canvasContext: ctx, viewport }).promise;
+      }
+
+      statusEl.textContent = `${pdfDoc.numPages} page(s)`;
+    }
+
+    async function loadPDF(file) {
+      if (!file || file.type !== "application/pdf") {
+        alert("Please select a valid PDF file.");
+        return;
+      }
+      statusEl.textContent = "Loading...";
+      const buffer = await file.arrayBuffer();
+      pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+      dropZone.style.display = "none";
+      viewer.style.display = "flex";
+      await renderAllPages();
+    }
+
+    fileInput.addEventListener("change", (e) => loadPDF(e.target.files[0]));
+    dropFileInput.addEventListener("change", (e) => loadPDF(e.target.files[0]));
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      loadPDF(e.dataTransfer.files[0]);
+    });
+
+    themeSelect.addEventListener("change", applyFilterToAll);
+    contrastSlider.addEventListener("input", applyFilterToAll);
+
+    zoomInBtn.addEventListener("click", () => {
+      if (currentScale < 2.5) {
+        currentScale = Math.round((currentScale + 0.2) * 10) / 10;
+        zoomLevelEl.textContent = `${Math.round(currentScale * 100)}%`;
+        renderAllPages();
+      }
+    });
+
+    zoomOutBtn.addEventListener("click", () => {
+      if (currentScale > 0.6) {
+        currentScale = Math.round((currentScale - 0.2) * 10) / 10;
+        zoomLevelEl.textContent = `${Math.round(currentScale * 100)}%`;
+        renderAllPages();
+      }
+    });
+  </script>
+</body>
+</html>
